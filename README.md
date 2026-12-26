@@ -4,6 +4,34 @@ Reusable GitHub Actions for the FlatOut Solutions platform stack.
 
 ## Actions
 
+### [`runner`](./runner/)
+
+Runs CI on GitHub's runners while this month's free minutes last, and on Ubicloud after that. Call the workflow and use its output:
+
+```yaml
+jobs:
+  runner:
+    permissions:
+      actions: read
+    uses: flatoutsolutions/github-actions/.github/workflows/runner.yml@v1
+  test:
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.runner }}
+```
+
+**Before you use it:** enable Ubicloud for the repository. Without it, jobs that ask for Ubicloud stay queued.
+
+| Setting                       | Default             | Description                                                                  |
+| ----------------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| variable `CI_GITHUB_MINUTES`  | `1700`              | Minutes a month before switching (the `limit` input wins over it)            |
+| variable `CI_RUNNER`          | unset               | A runner label that skips the count, such as `ubuntu-latest`                 |
+| input `ubicloud-runner`       | `ubicloud-standard-2` | The Ubicloud size                                                          |
+| secret `usage-token`          | unset               | Counts all of the owner's repositories from GitHub's bill                    |
+
+Without `usage-token`, only the calling repository's jobs are counted. The token is a fine-grained token of that owner with read access to **Administration** (organization) or **Plan** (personal account), passed as `secrets: { usage-token: ${{ secrets.ACTIONS_USAGE_TOKEN }} }`.
+
+The job that makes the choice runs on Ubicloud, so it never waits on GitHub's minutes. If the minutes can't be counted, the run uses Ubicloud and logs a warning.
+
 ### [`setup`](./setup/)
 
 Node.js + Yarn setup with layered dependency caching. Replaces the typical `setup-node` → `corepack enable` → `yarn install` boilerplate with a single step that caches `node_modules` directly (skipping `yarn install` entirely on cache hit).

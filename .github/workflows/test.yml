@@ -1,0 +1,19 @@
+name: Test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  runner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: node --test runner/runner.test.mjs
+      # The action itself, run the way a caller runs it.
+      - id: choose
+        uses: ./runner
+      - run: test "${{ steps.choose.outputs.runner }}" = ubuntu-latest
