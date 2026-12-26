@@ -19,6 +19,21 @@ jobs:
     runs-on: ${{ needs.runner.outputs.runner }}
 ```
 
+**Which jobs may use it.** Ubicloud only gets jobs that need no secrets. Every repository follows the same rule, so keep a job on `ubuntu-latest` if it:
+
+- reads a secret or names an `environment`
+- deploys anything, to staging or production
+- builds what gets deployed or released
+- can write to the repository (`contents: write`)
+
+If lint, test or build need a secret only to generate code, generate it in a small job on `ubuntu-latest` and pass the files to them as an artifact. A build that runs on pull requests and on `main` picks by event:
+
+```yaml
+    runs-on: ${{ github.event_name == 'pull_request' && needs.runner.outputs.runner || 'ubuntu-latest' }}
+```
+
+The job that makes the choice is the one exception: if you pass `usage-token`, that read-only billing token is on Ubicloud.
+
 **Before you use it:** enable Ubicloud for the repository. Without it, jobs that ask for Ubicloud stay queued.
 
 | Setting                       | Default             | Description                                                                  |
