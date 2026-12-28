@@ -39,13 +39,16 @@ runs:
       shell: bash
       run: corepack enable
 
+    # The keys hold runner.environment (github-hosted or self-hosted) so a job on GitHub's runner that deploys,
+    # or builds what ships, never restores files saved by a job on Ubicloud.
+
     # ── Layer 1: Root node_modules ──
     - name: Cache root node_modules
       id: cache-root
       uses: actions/cache@v5
       with:
         path: node_modules
-        key: node-modules-root-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+        key: node-modules-root-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('yarn.lock') }}
 
     - name: Install root dependencies
       if: steps.cache-root.outputs.cache-hit != 'true'
@@ -59,7 +62,7 @@ runs:
       uses: actions/cache@v5
       with:
         path: frontend/node_modules
-        key: node-modules-frontend-${{ runner.os }}-${{ hashFiles('frontend/yarn.lock') }}
+        key: node-modules-frontend-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('frontend/yarn.lock') }}
 
     - name: Install frontend dependencies
       if: inputs.install-frontend == 'true' && steps.cache-frontend.outputs.cache-hit != 'true'
@@ -74,7 +77,7 @@ runs:
       uses: actions/cache@v5
       with:
         path: ${{ inputs.convex-generated-path }}
-        key: convex-codegen-${{ runner.os }}-${{ hashFiles(inputs.convex-source-glob, format('!{0}', inputs.convex-source-exclude-glob)) }}
+        key: convex-codegen-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles(inputs.convex-source-glob, format('!{0}', inputs.convex-source-exclude-glob)) }}
 
     - name: Convex codegen
       if: inputs.convex-codegen == 'true' && steps.cache-codegen.outputs.cache-hit != 'true'

@@ -81,6 +81,15 @@ function hostedMinutes(job, since, now) {
   return Math.max(0, Math.ceil((ended - started) / MINUTE_MS)) * multiplierOf(job.labels ?? [])
 }
 
+// Asked before every batch, because workflows that start together spend the same requests. Asking is free.
+async function keepRequests(get, unread) {
+  const left = (await read(get, '/rate_limit'))?.resources?.core?.remaining
+  if (typeof left !== 'number') throw new Error('GET /rate_limit answered without resources.core.remaining')
+  if (left - unread < REQUESTS_KEPT) {
+    throw new Error(`reading ${unread} more runs would leave fewer than ${REQUESTS_KEPT} of this hour's ${left} requests`)
+  }
+}
+
 // Counts this repository's jobs, oldest runs first, and stops at the limit: later runs are Ubicloud's.
 export async function countRepositoryMinutes(get, { repository, limit, now }) {
   const since = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
@@ -93,11 +102,6 @@ export async function countRepositoryMinutes(get, { repository, limit, now }) {
   const ids = [...new Set(runs.filter((run) => !(Date.parse(run.updated_at) < since)).map((run) => run.id))].sort(
     (a, b) => a - b
   )
-  const left = (await read(get, '/rate_limit'))?.resources?.core?.remaining
-  if (typeof left !== 'number') throw new Error('GET /rate_limit answered without resources.core.remaining')
-  if (left - ids.length < REQUESTS_KEPT) {
-    throw new Error(`reading ${ids.length} runs would leave fewer than ${REQUESTS_KEPT} of this hour's ${left} requests`)
-  }
   const runMinutes = async (id) => {
     const jobs = await readPages(
       get,
@@ -110,6 +114,7 @@ export async function countRepositoryMinutes(get, { repository, limit, now }) {
   }
   let total = 0
   for (let start = 0; start < ids.length && total < limit; start += PARALLEL_READS) {
+    await keepRequests(get, ids.length - start)
     const minutes = await Promise.all(ids.slice(start, start + PARALLEL_READS).map(runMinutes))
     total += minutes.reduce((sum, value) => sum + value, 0)
   }
@@ -120,16 +125,32 @@ export async function countRepositoryMinutes(get, { repository, limit, now }) {
 export async function billedOwnerMinutes(get, { owner, ownerType, now }) {
   const scope = ownerType === 'User' ? 'users' : 'organizations'
   const path = `/${scope}/${owner}/settings/billing/usage/summary?year=${now.getUTCFullYear()}&month=${now.getUTCMonth() + 1}&product=Actions`
-  return listIn(await read(get, path), 'usageItems', path)
+  const total = listIn(await read(get, path), 'usageItems', path)
     .filter((item) => String(item.unitType).toLowerCase() === 'minutes')
     .reduce((sum, item) => sum + item.grossQuantity * multiplierOf([String(item.sku)]), 0)
+  if (!Number.isFinite(total)) throw new Error(`GET ${path} answered with minutes that are not numbers`)
+  return total
+}
+
+// fetch only says "fetch failed"; what went wrong is in its cause.
+function reasonOf(error) {
+  const cause = error.cause?.code ?? error.cause?.message
+  return cause ? `${error.message} (${cause})` : error.message
 }
 
 export async function chooseRunner(env, get, usageGet, warn) {
-  const { pin, limit, githubRunner, ubicloudRunner } = env
-  const pinned = pin.toLowerCase()
-  if (pinned === githubRunner || pinned === ubicloudRunner) return { runner: pinned, why: 'CI_RUNNER pins it.' }
+  const { githubRunner, ubicloudRunner } = env
+  const pin = env.pin.trim()
+  const pinned = [githubRunner, ubicloudRunner].find((label) => label.toLowerCase() === pin.toLowerCase())
+  if (pinned) return { runner: pinned, why: 'CI_RUNNER pins it.' }
   if (pin !== '') warn(`CI_RUNNER is ${JSON.stringify(pin)}, which is neither ${githubRunner} nor ${ubicloudRunner}, so it is ignored.`)
+
+  // Number(' ') is 0, so a blank limit is caught by hand.
+  const limit = String(env.limit).trim() === '' ? NaN : Number(env.limit)
+  if (!Number.isFinite(limit)) {
+    warn(`The limit is ${JSON.stringify(env.limit)}, which is not a number, so this run uses ${ubicloudRunner}.`)
+    return { runner: ubicloudRunner, why: 'The limit is not a number.' }
+  }
 
   let minutes
   let scope = `${env.owner} has`
@@ -137,15 +158,15 @@ export async function chooseRunner(env, get, usageGet, warn) {
     try {
       minutes = await billedOwnerMinutes(usageGet, env)
     } catch (error) {
-      warn(`${env.owner}'s billed minutes could not be read, so only this repository is counted: ${error.message}`)
+      warn(`${env.owner}'s billed minutes could not be read, so only this repository is counted: ${reasonOf(error)}`)
     }
   }
   if (minutes === undefined) {
     scope = 'This repository has'
     try {
-      minutes = await countRepositoryMinutes(get, env)
+      minutes = await countRepositoryMinutes(get, { ...env, limit })
     } catch (error) {
-      warn(`This month's GitHub minutes could not be counted, so this run uses ${ubicloudRunner}: ${error.message}`)
+      warn(`This month's GitHub minutes could not be counted, so this run uses ${ubicloudRunner}: ${reasonOf(error)}`)
       return { runner: ubicloudRunner, why: "This month's GitHub minutes could not be counted." }
     }
   }
@@ -153,6 +174,11 @@ export async function chooseRunner(env, get, usageGet, warn) {
     runner: minutes < limit ? githubRunner : ubicloudRunner,
     why: `${scope} used ${minutes} GitHub-hosted minutes this month; the limit is ${limit}.`,
   }
+}
+
+// GitHub reads one line per workflow command, with these characters escaped.
+export function warningLine(message) {
+  return `::warning::${message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`
 }
 
 function required(name) {
@@ -163,13 +189,11 @@ function required(name) {
 
 async function main() {
   const repository = required('GITHUB_REPOSITORY')
-  const limit = Number(required('LIMIT'))
-  if (!Number.isFinite(limit)) throw new Error(`limit is not a number: ${process.env.LIMIT}`)
   const env = {
     repository,
     owner: repository.split('/')[0],
     ownerType: process.env.OWNER_TYPE,
-    limit,
+    limit: process.env.LIMIT ?? '',
     pin: process.env.PIN ?? '',
     githubRunner: required('GITHUB_HOSTED'),
     ubicloudRunner: required('UBICLOUD'),
@@ -178,7 +202,7 @@ async function main() {
   const apiUrl = process.env.GITHUB_API_URL ?? 'https://api.github.com'
   const usageGet = process.env.USAGE_TOKEN ? githubGet(apiUrl, process.env.USAGE_TOKEN) : null
   const choice = await chooseRunner(env, githubGet(apiUrl, process.env.GH_TOKEN), usageGet, (message) =>
-    console.log(`::warning::${message}`)
+    console.log(warningLine(message))
   )
   const summary = `Runner: \`${choice.runner}\`. ${choice.why}\n`
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `runner=${choice.runner}\n`)

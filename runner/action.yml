@@ -5,7 +5,7 @@ inputs:
     description: GitHub-hosted minutes a month before switching to Ubicloud.
     default: '1700'
   pin:
-    description: A runner label that skips the count, usually the CI_RUNNER variable.
+    description: The github-runner or ubicloud-runner value, which skips the count. Anything else is ignored with a warning.
     default: ''
   github-runner:
     default: ubuntu-latest

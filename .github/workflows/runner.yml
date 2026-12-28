@@ -22,6 +22,7 @@ jobs:
     name: runner
     # Ubicloud, so the choice never waits on GitHub's minutes; CI_RUNNER=ubuntu-latest moves it to GitHub while Ubicloud is down.
     runs-on: ${{ vars.CI_RUNNER == 'ubuntu-latest' && 'ubuntu-latest' || inputs.ubicloud-runner }}
+    timeout-minutes: 10
     permissions:
       actions: read
     outputs:
