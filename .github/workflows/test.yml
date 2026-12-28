@@ -1,0 +1,26 @@
+name: Test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  runner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: node --test runner/runner.test.mjs
+      # The action itself, run the way a caller runs it.
+      - id: choose
+        uses: ./runner
+      # Either label is right: which one depends on this month's usage.
+      - env:
+          CHOSEN: ${{ steps.choose.outputs.runner }}
+        run: |
+          case "$CHOSEN" in
+            ubuntu-latest | ubicloud-standard-2) ;;
+            *) echo "unexpected runner: '$CHOSEN'"; exit 1 ;;
+          esac

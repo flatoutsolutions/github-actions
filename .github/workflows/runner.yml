@@ -1,0 +1,37 @@
+# The choice as one job, so a caller adds two lines and reads needs.<job>.outputs.runner.
+name: Choose the CI runner
+
+on:
+  workflow_call:
+    inputs:
+      limit:
+        type: string
+        default: ''
+      ubicloud-runner:
+        type: string
+        default: ubicloud-standard-2
+    secrets:
+      usage-token:
+        required: false
+    outputs:
+      runner:
+        value: ${{ jobs.choose.outputs.runner }}
+
+jobs:
+  choose:
+    name: runner
+    # Ubicloud, so the choice never waits on GitHub's minutes; CI_RUNNER=ubuntu-latest moves it to GitHub while Ubicloud is down.
+    runs-on: ${{ vars.CI_RUNNER == 'ubuntu-latest' && 'ubuntu-latest' || inputs.ubicloud-runner }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      runner: ${{ steps.runner.outputs.runner }}
+    steps:
+      - id: runner
+        uses: flatoutsolutions/github-actions/runner@v1
+        with:
+          limit: ${{ inputs.limit || vars.CI_GITHUB_MINUTES || '1700' }}
+          ubicloud-runner: ${{ inputs.ubicloud-runner }}
+          pin: ${{ vars.CI_RUNNER }}
+          usage-token: ${{ secrets.usage-token }}

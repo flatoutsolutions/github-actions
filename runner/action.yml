@@ -1,0 +1,37 @@
+name: Choose the CI runner
+description: GitHub-hosted runners while the owner's free Actions minutes last, Ubicloud after that.
+inputs:
+  limit:
+    description: GitHub-hosted minutes a month before switching to Ubicloud.
+    default: '1700'
+  pin:
+    description: The github-runner or ubicloud-runner value, which skips the count. Anything else is ignored with a warning.
+    default: ''
+  github-runner:
+    default: ubuntu-latest
+  ubicloud-runner:
+    default: ubicloud-standard-2
+  token:
+    description: Needs actions read on this repository.
+    default: ${{ github.token }}
+  usage-token:
+    description: Optional. Reads the owner's billed minutes, so all of its repositories share one count.
+    default: ''
+outputs:
+  runner:
+    description: The runner label for the other jobs.
+    value: ${{ steps.choose.outputs.runner }}
+runs:
+  using: composite
+  steps:
+    - id: choose
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        USAGE_TOKEN: ${{ inputs.usage-token }}
+        LIMIT: ${{ inputs.limit }}
+        PIN: ${{ inputs.pin }}
+        GITHUB_HOSTED: ${{ inputs.github-runner }}
+        UBICLOUD: ${{ inputs.ubicloud-runner }}
+        OWNER_TYPE: ${{ github.event.repository.owner.type }}
+      run: node "$GITHUB_ACTION_PATH/runner.mjs"
